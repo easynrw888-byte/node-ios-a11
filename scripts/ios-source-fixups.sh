@@ -282,6 +282,54 @@ patch("deps/v8/src/wasm/wasm-code-manager.cc",
 print("fixup: iOS full-JIT via mprotect W^X (multi-range flip; JS code range + WASM code regions; build_config/platform.h/platform-darwin/code-range/wasm-code-manager)")
 PY
 
+# --- V8: commit JS executable code pages RW on iOS (A11+ APRR fix) ---
+# SetPermissionsOnExecutableMemoryChunk commits code pages kReadWriteExecute when
+# V8_HAS_PTHREAD_JIT_WRITE_PROTECT is on (enabled for iOS by the block above). On an
+# APRR device (A11+) an RWX code page is hardware-gated execute-only by default, so
+# V8's unscoped code writes (filler objects during code-space expansion:
+# CreateFillerObjectAtBackground) fault with EXC_BAD_ACCESS(write) on an rwx/rwx page.
+# The A9/A10 (no APRR) silently downgrade the RWX request to RW so the same writes
+# succeed -- which is why the mprotect-W^X build works there but SIGBUSes on A11.
+# Fix: commit code pages RW on iOS (as the wasm-code-manager fix already does for the
+# WASM code space); the registered code range's mprotect W^X flip toggles RW<->RX for
+# execution. Keeps non-iOS behaviour unchanged.
+python3 - "deps/v8/src/heap/memory-allocator.cc" <<'PY'
+import sys
+f = sys.argv[1]
+s = open(f).read()
+orig = s
+a1 = ("  if (V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT && !jitless) {\n"
+      "    DCHECK(isolate_->RequiresCodeRange());\n")
+i1 = ("  if (V8_HEAP_USE_PTHREAD_JIT_WRITE_PROTECT && !jitless) {\n"
+      "    DCHECK(isolate_->RequiresCodeRange());\n"
+      "#if defined(V8_OS_IOS)\n"
+      "    const PageAllocator::Permission kIosJitPerm = PageAllocator::kReadWrite;\n"
+      "#else\n"
+      "    const PageAllocator::Permission kIosJitPerm = PageAllocator::kReadWriteExecute;\n"
+      "#endif\n")
+if a1 not in s:
+    raise SystemExit("memory-allocator.cc anchor a1 not found -- V8 layout changed?")
+s = s.replace(a1, i1, 1)
+a2 = ("    if (vm->RecommitPages(start, pre_guard_offset,\n"
+      "                          PageAllocator::kReadWriteExecute)) {\n")
+i2 = ("    if (vm->RecommitPages(start, pre_guard_offset,\n"
+      "                          kIosJitPerm)) {\n")
+if a2 not in s:
+    raise SystemExit("memory-allocator.cc anchor a2 not found -- V8 layout changed?")
+s = s.replace(a2, i2, 1)
+a3 = ("        if (vm->RecommitPages(code_area, aligned_area_size,\n"
+      "                              PageAllocator::kReadWriteExecute)) {\n")
+i3 = ("        if (vm->RecommitPages(code_area, aligned_area_size,\n"
+      "                              kIosJitPerm)) {\n")
+if a3 not in s:
+    raise SystemExit("memory-allocator.cc anchor a3 not found -- V8 layout changed?")
+s = s.replace(a3, i3, 1)
+if s == orig:
+    raise SystemExit("memory-allocator.cc: no change applied")
+open(f, "w").write(s)
+print("fixup: iOS commits JS executable code pages RW (A11+ APRR W^X)")
+PY
+
 # --- c-ares ---
 # Node's cares.gyp uses config/darwin for both mac and ios, but the iOS SDK does NOT
 # ship <sys/random.h> (it has arc4random_buf instead). Undef the header macro so

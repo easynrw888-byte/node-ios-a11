@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14 # arm64 host == arm64 target; different OS/sysroot
+    runs-on: macos-13 # Intel host, cross-compiling to iOS arm64 (macos-14 arm64 runner unavailable on this account)
     timeout-minutes: 120
     env:
       NODE_REF: ${{ github.event.inputs.node_ref || 'v22.19.0' }}
@@ -67,7 +67,7 @@ jobs:
           export CC_host="ccache clang"
           export CXX_host="ccache clang++ -std=gnu++20"
           export LDFLAGS="-arch arm64 -isysroot $SDK -miphoneos-version-min=$IOS_MIN"
-          export GYP_DEFINES="target_arch=arm64 host_arch=arm64 host_os=mac target_os=ios"
+          export GYP_DEFINES="target_arch=arm64 host_arch=x64 host_os=mac target_os=ios"
           python3 configure \
             --dest-os=ios --dest-cpu=arm64 --cross-compiling \
             --with-intl=small-icu --without-npm \
